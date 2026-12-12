@@ -31,7 +31,9 @@ const Screens = (() => {
     });
   }
 
-  // Bild verkleinert als JPEG (zum Speichern) und kontrastreich in Graustufen (für die Texterkennung)
+  // Bild verkleinert als JPEG (zum Speichern) und als Schwarz-auf-Weiß-Fassung für die Texterkennung.
+  // Apple Fitness zeigt Werte in kräftigen Farben auf Schwarz (Kalorien pink, Puls rot …): darum
+  // zählt bei dunklem Hintergrund der hellste Farbkanal, nicht die Helligkeit – sonst gehen farbige Zahlen verloren.
   function prepare(img) {
     const scale = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
     const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
@@ -39,15 +41,20 @@ const Screens = (() => {
     c.getContext("2d").drawImage(img, 0, 0, w, h);
     const jpeg = new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.75));
 
-    const o = document.createElement("canvas"); o.width = img.naturalWidth; o.height = img.naturalHeight;
-    const x = o.getContext("2d"); x.drawImage(img, 0, 0);
+    const up = img.naturalWidth < 1000 ? 2 : 1;          // kleine Bilder vergrößern
+    const o = document.createElement("canvas"); o.width = img.naturalWidth * up; o.height = img.naturalHeight * up;
+    const x = o.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, o.width, o.height);
     const d = x.getImageData(0, 0, o.width, o.height), p = d.data;
     let sum = 0;
-    for (let i = 0; i < p.length; i += 4) { const g = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2]; p[i] = p[i + 1] = p[i + 2] = g; sum += g; }
-    const dark = sum / (p.length / 4) < 110;           // dunkler Hintergrund (Fitness-App) → umkehren
-    for (let i = 0; i < p.length; i += 4) { let g = dark ? 255 - p[i] : p[i]; g = g < 140 ? Math.max(0, g - 40) : 255; p[i] = p[i + 1] = p[i + 2] = g; }
+    for (let i = 0; i < p.length; i += 4) sum += 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+    const dark = sum / (p.length / 4) < 110;
+    for (let i = 0; i < p.length; i += 4) {
+      const mx = Math.max(p[i], p[i + 1], p[i + 2]), mn = Math.min(p[i], p[i + 1], p[i + 2]);
+      const ink = dark ? mx > 85 : mn < 150;               // Schrift (egal welche Farbe) → schwarz, Rest → weiß
+      p[i] = p[i + 1] = p[i + 2] = ink ? 0 : 255;
+    }
     x.putImageData(d, 0, 0);
-    return { jpeg, ocr: o };
+    return { jpeg, ocr: o, raw: c };
   }
 
   // Notizen/Status vorhandener Screenshots laden (für Plan und Formulare)
@@ -105,11 +112,14 @@ const Screens = (() => {
         await loadTess();
         const worker = await Tesseract.createWorker("deu");
         for (let i = 0; i < files.length; i++) {
-          msg.textContent = "Text wird erkannt … (" + (i + 1) + "/" + files.length + ")";
+          msg.textContent = "Text wird erkannt … (" + (i + 1) + "/" + files.length + ") – das dauert ein paar Sekunden";
           const { img, url } = await loadImage(files[i]);
-          const { jpeg, ocr } = prepare(img);
-          let text = "";
-          try { text = (await worker.recognize(ocr)).data.text || ""; } catch (e) { text = ""; }
+          const { jpeg, ocr, raw } = prepare(img);
+          // zweimal lesen: aufbereitet (farbige Zahlen) und im Original – Claude bekommt beides
+          let t1 = "", t2 = "";
+          try { t1 = (await worker.recognize(ocr)).data.text || ""; } catch (e) { t1 = ""; }
+          try { t2 = (await worker.recognize(raw)).data.text || ""; } catch (e) { t2 = ""; }
+          const text = t1.trim() + (t2.trim() ? "\n--- zweite Lesung (Original) ---\n" + t2.trim() : "");
           pending.push({ blob: await jpeg, text: text.trim().slice(0, 20000), url });
           const t = document.createElement("img"); t.src = url; t.alt = "Screenshot " + pending.length; thumbs.append(t);
         }
