@@ -29,7 +29,7 @@ const Bilanz = (() => {
 
   async function load() {
     const [w, p, r] = await Promise.all([
-      db.from("workouts").select("day, sport, status, duration_min, distance_km, elevation_m, calories, exercises, replaces").eq("user_id", me.id).eq("status", "erledigt"),
+      db.from("workouts").select("id, day, sport, title, status, duration_min, distance_km, elevation_m, calories, avg_hr, feeling, exercises, replaces").eq("user_id", me.id).eq("status", "erledigt"),
       db.from("training_plans").select("week_start, sessions, done").eq("user_id", me.id),
       db.from("session_results").select("week_start, session_id, values").eq("user_id", me.id)
     ]);
@@ -39,7 +39,7 @@ const Bilanz = (() => {
     entries = [];
     (w.data || []).forEach((x) => entries.push({
       date: x.day, sport: x.sport, min: num(x.duration_min) || 0, km: num(x.distance_km), elev: num(x.elevation_m),
-      kcal: num(x.calories), vol: volume(x.exercises)
+      kcal: num(x.calories), vol: volume(x.exercises), hr: num(x.avg_hr), title: x.title, workout: x
     }));
     (p.data || []).forEach((pl) => {
       const done = new Set(pl.done || []);
@@ -49,7 +49,8 @@ const Bilanz = (() => {
         const d = parse(pl.week_start); d.setDate(d.getDate() + Math.max(0, DAYS.indexOf(s.day)));
         entries.push({
           date: iso(d), sport: s.sport, min: num(v.duration_min) || num(s.duration_min) || 0, planned: v.duration_min == null,
-          km: num(v.distance_km), elev: num(v.elevation_m), kcal: num(v.calories), vol: volume(v.exercises)
+          km: num(v.distance_km), elev: num(v.elevation_m), kcal: num(v.calories), vol: volume(v.exercises),
+          hr: num(v.avg_hr), title: s.title, fromPlan: true
         });
       });
     });
@@ -82,9 +83,9 @@ const Bilanz = (() => {
     const km = (sport) => sum((e) => e.sport === sport ? e.km : 0);
 
     const tiles = [
-      { icon: "🏃", v: fmtNum(km("run"), 1), u: "km", l: "gelaufen" },
-      { icon: "🚴", v: fmtNum(km("bike"), 1), u: "km", l: "Rad" },
-      { icon: "🏊", v: fmtNum(Math.round(km("swim") * 1000), 0), u: "m", l: "geschwommen" },
+      { icon: "🏃", v: fmtNum(km("run"), 1), u: "km", l: "gelaufen", sport: "run" },
+      { icon: "🚴", v: fmtNum(km("bike"), 1), u: "km", l: "Rad", sport: "bike" },
+      { icon: "🏊", v: fmtNum(Math.round(km("swim") * 1000), 0), u: "m", l: "geschwommen", sport: "swim" },
       { icon: "🔥", v: fmtNum(sum((e) => e.kcal), 0), u: "kcal", l: "verbraucht" },
       { icon: "⏱️", v: fmtDur(sum((e) => e.min)), u: "", l: "Trainingszeit" },
       { icon: "✅", v: String(list.length), u: "", l: list.length === 1 ? "Einheit" : "Einheiten" },
@@ -93,12 +94,15 @@ const Bilanz = (() => {
     ];
     const grid = document.createElement("div"); grid.className = "bz-tiles";
     tiles.forEach((t) => {
-      const d = document.createElement("div"); d.className = "bz-tile";
+      const d = document.createElement(t.sport ? "button" : "div"); d.className = "bz-tile" + (t.sport ? " bz-link" : "");
+      if (t.sport) { d.type = "button"; d.setAttribute("aria-label", t.v + " " + t.u + " " + t.l + " – alle Einheiten anzeigen"); d.addEventListener("click", () => openList(t.sport)); }
       const i = document.createElement("span"); i.className = "bz-icon"; i.textContent = t.icon; i.setAttribute("aria-hidden", "true");
       const v = document.createElement("b"); v.textContent = t.v;
       if (t.u) { const u = document.createElement("small"); u.textContent = " " + t.u; v.append(u); }
       const l = document.createElement("span"); l.className = "bz-label"; l.textContent = t.l;
-      d.append(i, v, l); grid.append(d);
+      d.append(i, v, l);
+      if (t.sport) { const m = document.createElement("span"); m.className = "bz-more"; m.textContent = "›"; m.setAttribute("aria-hidden", "true"); d.append(m); }
+      grid.append(d);
     });
     body.append(grid);
 
@@ -184,6 +188,85 @@ const Bilanz = (() => {
       li.append(a, b, d); ul.append(li);
     });
     body.append(h, ul);
+  }
+
+  // ---------- Übersicht aller Einheiten einer Sportart ----------
+  const SPORTS = { run: { label: "Laufeinheiten", icon: "🏃", color: "var(--c-run)" }, bike: { label: "Radeinheiten", icon: "🚴", color: "var(--c-bike)" }, swim: { label: "Schwimmeinheiten", icon: "🏊", color: "var(--c-swim)" } };
+  const mmss = (sec) => Math.floor(sec / 60) + ":" + pad(Math.round(sec % 60));
+  function paceOf(sport, min, km) {
+    if (!min || !km) return null;
+    if (sport === "swim") return mmss(min * 60 / (km * 10)) + "/100 m";
+    if (sport === "run") return mmss(min * 60 / km) + "/km";
+    return fmtNum(Math.round(km / (min / 60) * 10) / 10, 1) + " km/h";
+  }
+  const dist = (sport, km) => km == null ? null : sport === "swim" ? fmtNum(Math.round(km * 1000), 0) + " m" : fmtNum(km, 2) + " km";
+  let sheet = null, listSport = "run", listRange = "all";
+
+  function openList(sport) {
+    listSport = sport; listRange = range;
+    if (!sheet) {
+      sheet = document.createElement("div"); sheet.className = "sheet-backdrop"; sheet.id = "bz-sheet"; sheet.hidden = true;
+      sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-labelledby", "bz-sheet-h");
+      sheet.innerHTML = '<div class="sheet"><h2 id="bz-sheet-h"></h2><div class="chips" id="bz-sheet-range" role="radiogroup"></div><div id="bz-sheet-body"></div>' +
+        '<button type="button" class="ghost later" id="bz-sheet-close">Schließen</button></div>';
+      document.body.append(sheet);
+      sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.hidden = true; });
+      sheet.querySelector("#bz-sheet-close").addEventListener("click", () => { sheet.hidden = true; });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet && !sheet.hidden) sheet.hidden = true; });
+      const rb = sheet.querySelector("#bz-sheet-range");
+      [["week", "Woche"], ["month", "Monat"], ["all", "Gesamt"]].forEach(([v, l]) => {
+        const c = document.createElement("button"); c.type = "button"; c.className = "chip"; c.dataset.v = v; c.textContent = l;
+        c.addEventListener("click", () => { listRange = v; drawList(); });
+        rb.append(c);
+      });
+    }
+    drawList();
+    sheet.hidden = false;
+  }
+
+  function drawList() {
+    const sp = SPORTS[listSport];
+    sheet.querySelector("#bz-sheet-h").textContent = sp.icon + " " + sp.label;
+    sheet.querySelectorAll("#bz-sheet-range .chip").forEach((c) => c.setAttribute("aria-pressed", c.dataset.v === listRange));
+    const now = new Date();
+    const f = listRange === "week" ? iso(monday(now)) : listRange === "month" ? iso(new Date(now.getFullYear(), now.getMonth(), 1)) : "0000-00-00";
+    const items = entries.filter((e) => e.sport === listSport && e.date >= f && e.date <= iso(now)).sort((a, b) => b.date.localeCompare(a.date));
+    const body = sheet.querySelector("#bz-sheet-body"); body.innerHTML = "";
+
+    const tKm = items.reduce((s, e) => s + (e.km || 0), 0);
+    const tMin = items.reduce((s, e) => s + (e.min || 0), 0);
+    const withBoth = items.filter((e) => e.km && e.min);
+    const pace = paceOf(listSport, withBoth.reduce((s, e) => s + e.min, 0), withBoth.reduce((s, e) => s + e.km, 0));
+    const sum = document.createElement("div"); sum.className = "bz-sum";
+    [[String(items.length), items.length === 1 ? "Einheit" : "Einheiten"], [dist(listSport, tKm) || "–", "Strecke"], [fmtDur(tMin), "Zeit"], [pace || "–", "Ø Tempo"]].forEach(([v, l]) => {
+      const d = document.createElement("div"); const b = document.createElement("b"); b.textContent = v; const s = document.createElement("span"); s.textContent = l; d.append(b, s); sum.append(d);
+    });
+    body.append(sum);
+
+    if (!items.length) { const p = document.createElement("p"); p.className = "hint"; p.textContent = "In diesem Zeitraum noch keine Einheit."; body.append(p); return; }
+    const ul = document.createElement("ul"); ul.className = "bz-list";
+    let month = "";
+    items.forEach((e) => {
+      const d = parse(e.date);
+      const m = d.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+      if (m !== month && listRange === "all") { month = m; const h = document.createElement("li"); h.className = "bz-month"; h.textContent = m; ul.append(h); }
+      const li = document.createElement("li"); li.className = "bz-item";
+      const dot = document.createElement("span"); dot.className = "sdot"; dot.style.background = sp.color;
+      const tx = document.createElement("div");
+      const t = document.createElement("b"); t.textContent = e.title || sp.label.replace("einheiten", "");
+      const when = document.createElement("span"); when.className = "hint"; when.textContent = d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" }) + (e.fromPlan ? " · aus dem Plan" : "");
+      const vals = document.createElement("div"); vals.className = "bz-vals";
+      vals.textContent = [dist(listSport, e.km), e.min ? fmtDur(e.min) + (e.planned ? " (geplant)" : "") : null, paceOf(listSport, e.min, e.km), e.hr ? "Ø " + e.hr + " bpm" : null, e.kcal ? fmtNum(e.kcal, 0) + " kcal" : null, e.elev ? fmtNum(e.elev, 0) + " hm" : null].filter(Boolean).join(" · ") || "keine Werte eingetragen";
+      tx.append(t, when, vals);
+      li.append(dot, tx);
+      if (e.workout && typeof Training !== "undefined") {
+        li.classList.add("clickable"); li.tabIndex = 0; li.setAttribute("role", "button");
+        const go = () => { sheet.hidden = true; Training.open(e.workout); };
+        li.addEventListener("click", go); li.addEventListener("keydown", (k) => { if (k.key === "Enter") go(); });
+      }
+      ul.append(li);
+    });
+    body.append(ul);
   }
 
   function bind() {
