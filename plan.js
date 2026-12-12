@@ -49,7 +49,7 @@ const Plan = (() => {
     if (error) { $("plan-body").textContent = translate(error); return; }
     plans = data || [];
     if (idx >= plans.length) idx = 0;
-    await Promise.all([pendingWeeks(), Ergebnis.loadFor(plans.map((p) => p.week_start)), loadSubs(),
+    await Promise.all([pendingWeeks(), Ergebnis.loadFor(plans.map((p) => p.week_start)), loadSubs(), Screens.load(),
       typeof Partner !== "undefined" ? Partner.loadPlans(plans.map((p) => p.week_start)) : null]);
     draw();
   }
@@ -255,6 +255,8 @@ const Plan = (() => {
           tip.className = "session-tip"; tip.textContent = s.tip;
           main.append(tip);
         }
+        const scrS = !sub && Screens.infoLine(Screens.forSession(plan.week_start, s.id));
+        if (scrS) { main.append(scrS); if (!sum.className) sum.className = "has-details"; }
         if (res && Array.isArray(res.values && res.values.exercises) && res.values.exercises.length) {
           const hh = document.createElement("div"); hh.className = "ex-plan-h"; hh.textContent = "Gemacht";
           main.append(hh);
@@ -391,6 +393,8 @@ const Plan = (() => {
       box.append(ul);
     }
     if (w.note) { const n = document.createElement("p"); n.className = "session-tip"; n.textContent = w.note; box.append(n); }
+    const scr = Screens.infoLine(Screens.forWorkout(w.id));
+    if (scr) box.append(scr);
     if (w.needs_details || rows.length <= 1) {
       const n = document.createElement("p"); n.className = "session-tip"; n.textContent = "Noch keine Werte eingetragen – wie lange ging es, wie hat es sich angefühlt?"; box.append(n);
     }

@@ -18,6 +18,7 @@ const Training = (() => {
 
   let list = [];
   let editing = null;        // bestehender Eintrag oder null
+  let scr = null;            // Screenshots von der Uhr
   let form = {};
   let exEditor = null;
 
@@ -136,6 +137,7 @@ const Training = (() => {
     $("wk-delete").hidden = !editing;
     $("wk-msg").textContent = "";
     drawSports(); drawDays(); fill();
+    scr = Screens.mount($("wk-scr"), editing ? { kind: "workout", workout_id: editing.id } : null);
     $("wk-sheet").hidden = false;
   }
   function close() { $("wk-sheet").hidden = true; editing = null; }
@@ -175,6 +177,7 @@ const Training = (() => {
     const future = form.day > todayIso();
     $("wk-future").hidden = !future;
     $("wk-values").hidden = future && !editing;
+    $("wk-scr-field").hidden = future;
   }
   function fill() {
     $("wk-day").value = form.day;
@@ -202,6 +205,8 @@ const Training = (() => {
   async function save() {
     const msg = $("wk-msg");
     const fail = (t) => { msg.textContent = t; msg.className = "msg error"; };
+    if (scr && scr.busy()) return fail("Moment, die Screenshots werden noch gelesen …");
+    const shots = scr ? scr.count() : 0;
     form.day = $("wk-day").value || todayIso();
     const future = form.day > todayIso();
     const dur = parseDuration($("wk-dur").value);
@@ -219,7 +224,7 @@ const Training = (() => {
     if (dur && dist && sp.maxKmh && dist / (dur / 60) > sp.maxKmh) {
       return fail("Das wären " + Math.round(dist / (dur / 60)) + " km/h. Stimmt die Dauer? Für Stunden bitte h:mm eingeben, z. B. 1:25.");
     }
-    if (!future && !dur) return fail("Bitte trag noch ein, wie lange du trainiert hast.");
+    if (!future && !dur && !shots) return fail("Bitte trag noch ein, wie lange du trainiert hast – oder füg Screenshots von der Uhr hinzu.");
     if (future && form.replaces) return fail("Ein Ersatztraining kannst du eintragen, sobald du es gemacht hast.");
     let exercises = null;
     if (form.sport === "strength" && exEditor && !future) {
@@ -241,10 +246,15 @@ const Training = (() => {
       needs_details: false
     };
     const btn = $("wk-save"); btn.disabled = true;
-    const q = editing ? db.from("workouts").update(row).eq("id", editing.id) : db.from("workouts").insert(row);
-    const { error } = await q;
+    const q = editing ? db.from("workouts").update(row).eq("id", editing.id).select("id").single() : db.from("workouts").insert(row).select("id").single();
+    const { data: saved, error } = await q;
+    if (error) { btn.disabled = false; return fail(translate(error)); }
+    if (shots && !future) {
+      msg.textContent = "Screenshots werden hochgeladen …"; msg.className = "msg";
+      const err = await scr.commit({ kind: "workout", workout_id: saved.id });
+      if (err) { btn.disabled = false; return fail(translate(err)); }
+    }
     btn.disabled = false;
-    if (error) return fail(translate(error));
     const hadReplace = !!form.replaces;
     close();
     render();

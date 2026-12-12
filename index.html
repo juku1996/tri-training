@@ -423,6 +423,13 @@
     .hr-pill { display: inline-block; margin-top: 6px; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 650;
       background: color-mix(in srgb, #e5484d 12%, transparent); color: #c8373c; }
     @media (prefers-color-scheme: dark) { .hr-pill { color: #ff8589; background: color-mix(in srgb, #ff6369 18%, transparent); } }
+    .scr-btn { width: 100%; }
+    .scr-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .scr-thumbs img { width: 56px; height: 96px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+    .scr-msg { font-size: .85rem; margin-top: 6px; }
+    .scr-info { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: .88rem; }
+    .scr-head { color: var(--muted); font-weight: 600; }
+    .scr-note { margin: 6px 0 0; white-space: pre-line; }
     .skip-line { font-size: .88rem; color: var(--muted); margin-top: 4px; }
     .missed-btns { flex-wrap: wrap; }
     #skip-sheet .sheet { max-height: calc(100vh - 32px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
@@ -1032,6 +1039,10 @@
           <div class="scale-ends"><span>sehr schwer</span><span>locker</span></div>
         </div>
       </div>
+      <div class="field q" id="wk-scr-field">
+        <label>Screenshots von der Uhr <span class="opt">(optional)</span></label>
+        <div id="wk-scr"></div>
+      </div>
       <div class="field q">
         <label for="wk-note">Notiz <span class="opt">(optional)</span></label>
         <input id="wk-note" type="text" maxlength="1000" placeholder="z. B. mit Natalie, Knie gut">
@@ -1162,6 +1173,7 @@
   <script src="uebungen.js"></script>
   <script src="gym.js"></script>
   <script src="bilanz.js"></script>
+  <script src="screens.js"></script>
   <script>
     // Karte „Dein Schwimmbad“ im Bereich Ich
     const Bad = (() => {

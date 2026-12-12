@@ -8,6 +8,7 @@ const Ergebnis = (() => {
   let feeling = null;
   let results = {};            // key: week_start + "|" + session_id → Zeile
   let exEditor = null;         // Übungen bei Krafteinheiten
+  let scr = null;              // Screenshots von der Uhr
 
   // Werte von der Uhr – bei jeder Einheit optional (Schlüssel in values)
   const STD = [
@@ -119,6 +120,12 @@ const Ergebnis = (() => {
       exEditor = Uebungen.mount(ex, vals.exercises);
     }
 
+    // Screenshots von der Uhr
+    const sh = document.createElement("div"); sh.className = "res-h"; sh.textContent = "Screenshots von der Uhr (optional)";
+    const sb = document.createElement("div");
+    box.append(sh, sb);
+    scr = Screens.mount(sb, { kind: "session", week_start: plan.week_start, session_id: session.id });
+
     document.querySelectorAll("#res-feeling .chip").forEach((c) => c.setAttribute("aria-pressed", Number(c.dataset.v) === feeling));
     $("res-complaints").value = r && r.complaints ? r.complaints : "";
     $("res-msg").textContent = "";
@@ -129,6 +136,7 @@ const Ergebnis = (() => {
 
   async function save() {
     if (!ctx) return;
+    if (scr && scr.busy()) { $("res-msg").textContent = "Moment, die Screenshots werden noch gelesen …"; $("res-msg").className = "msg"; return; }
     const values = {};
     let problem = null;
     document.querySelectorAll("#res-fields input[data-key]").forEach((inp) => {
@@ -169,13 +177,21 @@ const Ergebnis = (() => {
     }
     if (problem) { $("res-msg").textContent = problem; $("res-msg").className = "msg error"; return; }
     const complaints = $("res-complaints").value.trim() || null;
-    if (!Object.keys(values).length && !feeling && !complaints) { close(); return; }
-    const row = { user_id: me.id, week_start: ctx.plan.week_start, session_id: ctx.session.id, values, feeling, complaints };
+    const shots = scr ? scr.count() : 0;
+    if (!Object.keys(values).length && !feeling && !complaints && !shots) { close(); return; }
     const btn = $("res-save"); btn.disabled = true;
-    const { error } = await db.from("session_results").upsert(row, { onConflict: "user_id,week_start,session_id" });
+    if (Object.keys(values).length || feeling || complaints) {
+      const row = { user_id: me.id, week_start: ctx.plan.week_start, session_id: ctx.session.id, values, feeling, complaints };
+      const { error } = await db.from("session_results").upsert(row, { onConflict: "user_id,week_start,session_id" });
+      if (error) { btn.disabled = false; $("res-msg").textContent = translate(error); $("res-msg").className = "msg error"; return; }
+      results[keyOf(row.week_start, row.session_id)] = row;
+    }
+    if (shots) {
+      $("res-msg").textContent = "Screenshots werden hochgeladen …"; $("res-msg").className = "msg";
+      const err = await scr.commit();
+      if (err) { btn.disabled = false; $("res-msg").textContent = translate(err); $("res-msg").className = "msg error"; return; }
+    }
     btn.disabled = false;
-    if (error) { $("res-msg").textContent = translate(error); $("res-msg").className = "msg error"; return; }
-    results[keyOf(row.week_start, row.session_id)] = row;
     const cb = ctx.onSaved;
     close();
     if (typeof Bilanz !== "undefined") Bilanz.render();
