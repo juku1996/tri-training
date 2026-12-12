@@ -49,7 +49,14 @@ const Ergebnis = (() => {
     });
     const v = r.values || {};
     if (v.duration_min) parts.push(fmtDur(v.duration_min));
-    if (v.distance_km != null) parts.push(session.sport === "swim" ? Math.round(v.distance_km * 1000) + " m" : String(v.distance_km).replace(".", ",") + " km");
+    if (v.distance_km != null) parts.push(session.sport === "swim" ? Math.round(v.distance_km * 1000).toLocaleString("de-DE") + " m" : String(v.distance_km).replace(".", ",") + " km");
+    if (v.duration_min && v.distance_km) {
+      const sec = v.duration_min * 60, km = Number(v.distance_km);
+      const mmss = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+      if (session.sport === "swim") parts.push(mmss(sec / (km * 10)) + "/100 m");
+      else if (session.sport === "run") parts.push(mmss(sec / km) + "/km");
+      else if (session.sport === "bike") parts.push(String(Math.round(km / (v.duration_min / 60) * 10) / 10).replace(".", ",") + " km/h");
+    }
     if (v.elevation_m != null) parts.push(v.elevation_m + " hm");
     if (v.avg_hr) parts.push("Ø " + v.avg_hr + " bpm");
     if (v.calories) parts.push(v.calories + " kcal");

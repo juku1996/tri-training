@@ -104,7 +104,7 @@ const Training = (() => {
     const txt = document.createElement("span"); txt.className = "w-text";
     const t = document.createElement("b"); t.textContent = w.title || sp.label;
     const m = document.createElement("span"); m.className = "w-meta";
-    m.textContent = [dayLabel(w.day), fmtDur(w.duration_min), fmtDist(w), w.elevation_m ? w.elevation_m + " hm" : null, pace(w), w.calories ? w.calories + " kcal" : null,
+    m.textContent = [dayLabel(w.day), fmtDur(w.duration_min), fmtDist(w), w.elevation_m ? w.elevation_m + " hm" : null, pace(w), w.avg_hr ? "Ø " + w.avg_hr + " bpm" : null, w.calories ? w.calories + " kcal" : null,
       Array.isArray(w.exercises) && w.exercises.length ? w.exercises.length + (w.exercises.length === 1 ? " Übung" : " Übungen") : null].filter(Boolean).join(" · ");
     txt.append(t, m);
     if (w.replaces) { const r = document.createElement("span"); r.className = "w-meta"; r.textContent = "🔁 statt geplanter Einheit"; txt.append(r); }

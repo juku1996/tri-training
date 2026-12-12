@@ -272,9 +272,11 @@ const Plan = (() => {
           const lt = document.createElement("span");
           const lb = document.createElement("b"); lb.textContent = "Stattdessen gemacht: " + (sub.title || tsp.label);
           const lm = document.createElement("span"); lm.className = "subst-meta";
-          lm.textContent = [tsp.label !== sub.title ? tsp.label : null, sub.duration_min ? sub.duration_min + " Min." : null, sub.needs_details ? "Werte fehlen noch" : "✓ erledigt"].filter(Boolean).join(" · ");
+          lm.textContent = [tsp.label !== sub.title ? tsp.label : null, sub.needs_details ? "Werte fehlen noch" : "✓ erledigt"].filter(Boolean).join(" · ");
           lt.append(lb, lm); line.append(ic, lt);
           sum.append(line);
+          const vals = valuesLine(sub.sport, sub, sub.feeling);
+          if (vals) { const rl = document.createElement("div"); rl.className = "session-res"; rl.textContent = vals; sum.append(rl); }
           main.append(subInfo(sub));
           const eb = document.createElement("button"); eb.type = "button"; eb.className = "ghost res-edit";
           eb.textContent = sub.needs_details ? "Werte eintragen" : "Ersatztraining bearbeiten";
@@ -364,6 +366,27 @@ const Plan = (() => {
       el.textContent = p && p.kg != null ? "zuletzt " + String(p.kg).replace(".", ",") + " kg" : (p ? "" : "neu");
     }));
     return box;
+  }
+
+  // Grüne Wertezeile: „21 Min. · 1.075 m · 1:59/100 m · Ø 154 bpm · 220 kcal · Gefühl 4/5“
+  function valuesLine(sport, v, feeling) {
+    if (!v) return "";
+    const p = [];
+    const dur = Number(v.duration_min), km = Number(v.distance_km);
+    if (dur) p.push(dur >= 60 ? Math.floor(dur / 60) + ":" + String(dur % 60).padStart(2, "0") + " h" : dur + " Min.");
+    if (km) p.push(sport === "swim" ? Math.round(km * 1000).toLocaleString("de-DE") + " m" : String(Math.round(km * 100) / 100).replace(".", ",") + " km");
+    if (dur && km) {
+      const sec = dur * 60;
+      const mmss = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+      if (sport === "swim") p.push(mmss(sec / (km * 10)) + "/100 m");
+      else if (sport === "run") p.push(mmss(sec / km) + "/km");
+      else if (sport === "bike") p.push(String(Math.round(km / (dur / 60) * 10) / 10).replace(".", ",") + " km/h");
+    }
+    if (v.elevation_m) p.push(v.elevation_m + " hm");
+    if (v.avg_hr) p.push("Ø " + v.avg_hr + " bpm");
+    if (v.calories) p.push(v.calories + " kcal");
+    if (feeling) p.push("Gefühl " + feeling + "/5");
+    return p.join(" · ");
   }
 
   // Werte eines Ersatztrainings (aufgeklappt im Plan)
