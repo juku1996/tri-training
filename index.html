@@ -513,6 +513,11 @@
     .gym-n { font-weight: 650; color: var(--muted); text-align: center; }
     .gym-u { font-size: .8rem; color: var(--muted); }
     .gym-set .check { width: 34px; height: 34px; }
+    .gym-set.bw { grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1.4fr) 56px 34px; }
+    .gym-hold { width: 56px; padding: 8px 0; font-size: .95rem; font-variant-numeric: tabular-nums; }
+    .gym-how { margin: 6px 2px 2px; font-size: .88rem; color: var(--fg); opacity: .85; line-height: 1.4; }
+    .gym-foot { display: flex; justify-content: space-between; gap: 8px; }
+    .ex-plan-how { display: block; grid-column: 2 / -1; font-size: .82rem; color: var(--muted); margin-top: 2px; }
     .gym-set .check[aria-pressed="true"]::after { left: 11px; top: 5px; }
     .gym-addset { width: auto; padding: 8px 2px 0; font-size: .9rem; }
     .gym-restset { max-width: 560px; margin: 14px auto 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: .9rem; color: var(--muted); flex-wrap: wrap; }

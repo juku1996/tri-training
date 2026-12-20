@@ -356,14 +356,16 @@ const Plan = (() => {
       const li = document.createElement("li");
       const n = document.createElement("span"); n.className = "ex-plan-name"; n.textContent = e.name;
       const sr = document.createElement("span"); sr.className = "ex-plan-sr";
-      sr.textContent = e.sets && e.reps ? e.sets + " × " + e.reps : (e.sets ? e.sets + (e.sets === 1 ? " Satz" : " Sätze") : "");
+      sr.textContent = Uebungen.setsText(e, " × ");
       const last = document.createElement("span"); last.className = "ex-plan-last";
-      li.append(n, sr, last); ol.append(li); lasts.push([e, last]);
+      li.append(n, sr, last);
+      if (e.how) { const hw = document.createElement("span"); hw.className = "ex-plan-how"; hw.textContent = e.how; li.append(hw); }
+      ol.append(li); lasts.push([e, last]);
     });
     box.append(h, ol);
     Uebungen.history().then((hist) => lasts.forEach(([e, el]) => {
       const p = hist.map[Uebungen.keyOf(e.name)];
-      el.textContent = p && p.kg != null ? "zuletzt " + String(p.kg).replace(".", ",") + " kg" : (p ? "" : "neu");
+      el.textContent = e.bw || e.secs ? "Körpergewicht" : p && p.kg != null ? "zuletzt " + String(p.kg).replace(".", ",") + " kg" : (p ? "" : "neu");
     }));
     return box;
   }

@@ -8,6 +8,7 @@ const Gym = (() => {
   const REST_DEFAULT = 90;
   let st = null;               // { ctx, title, started_at, exercises: [{ name, sets: [{ reps, kg, done }] }], rest }
   let tick = null, restEnd = null, wakeLock = null;
+  let hold = null;             // laufende Haltezeit: { ei, si, end }
 
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } };
   const persist = () => { try { if (st) localStorage.setItem(KEY, JSON.stringify(st)); else localStorage.removeItem(KEY); } catch (e) { /* privat/voll: dann eben nur im Speicher */ } };
@@ -28,9 +29,12 @@ const Gym = (() => {
     const src = ctx.session ? Uebungen.forSession(ctx.session) : [];
     const exercises = src.map((e) => {
       const prev = map[Uebungen.keyOf(e.name)];
-      const plan = e.sets && e.reps ? "Plan: " + e.sets + "×" + e.reps : (e.sets ? "Plan: " + e.sets + (e.sets === 1 ? " Satz" : " Sätze") : "");
+      const bw = !!(e.bw || e.secs);
+      const plan = Uebungen.setsText(e) ? "Plan: " + Uebungen.setsText(e) : "";
       const hint = [plan, prev ? "Letztes Mal: " + Uebungen.line(prev).slice(prev.name.length + 1) : ""].filter(Boolean).join(" · ");
-      return { name: e.name, hint, sets: makeSets(e.sets || (prev && prev.sets), e.reps != null ? e.reps : (prev && prev.reps), prev ? prev.kg : null) };
+      const secs = e.secs || null;
+      const sets = makeSets(e.sets || (prev && prev.sets), secs ? secs : (e.reps != null ? e.reps : (prev && prev.reps)), bw ? null : (prev ? prev.kg : null));
+      return { name: e.name, hint, how: e.how || howFromDetails(ctx.session, e.name), bw, timed: !!secs, per_side: !!e.per_side, sets };
     });
     st = {
       ctx: ctx.session ? { kind: "plan", week_start: ctx.week_start, session_id: ctx.session.id } : { kind: "free" },
@@ -40,6 +44,15 @@ const Gym = (() => {
     };
     persist();
     open();
+  }
+
+  // Erklärung aus dem Plantext suchen, wenn die Übung keine eigene hat
+  function howFromDetails(session, name) {
+    const d = session && Array.isArray(session.details) ? session.details : [];
+    const key = Uebungen.keyOf(name).slice(0, 8);
+    const hit = d.find((l) => Uebungen.keyOf(l).includes(key) && /[:,]/.test(l) && l.length > name.length + 8);
+    if (!hit) return "";
+    return hit.includes(":") ? hit.slice(hit.indexOf(":") + 1).trim() : hit;
   }
 
   function resume() { st = load(); if (st) open(); }
@@ -69,6 +82,17 @@ const Gym = (() => {
   function update() {
     if (!st) return;
     $("gym-clock").textContent = fmt((Date.now() - st.started_at) / 1000);
+    if (hold) {
+      const left = (hold.end - Date.now()) / 1000;
+      const btn = document.querySelector('[data-hold="' + hold.ei + "-" + hold.si + '"]');
+      if (left <= 0) {
+        const ex = st.exercises[hold.ei], s = ex && ex.sets[hold.si];
+        hold = null;
+        try { if (navigator.vibrate) navigator.vibrate([300, 120, 300]); } catch (e) { /* egal */ }
+        if (s && !s.done) { s.done = true; persist(); startRest(); }
+        draw();
+      } else if (btn) btn.textContent = Math.ceil(left) + " s";
+    }
     const bar = $("gym-rest");
     if (restEnd) {
       const left = (restEnd - Date.now()) / 1000;
@@ -108,8 +132,10 @@ const Gym = (() => {
       head.append(name, del);
       card.append(head);
       if (ex.hint) { const h = document.createElement("div"); h.className = "hint gym-hint"; h.textContent = ex.hint; card.append(h); }
+      if (ex.how) { const hw = document.createElement("p"); hw.className = "gym-how"; hw.textContent = "ℹ️ " + ex.how; card.append(hw); }
 
       ex.sets.forEach((s, si) => {
+        if (ex.bw) { card.append(bwRow(ex, ei, s, si)); return; }
         const row = document.createElement("div"); row.className = "gym-set" + (s.done ? " done" : "");
         const n = document.createElement("span"); n.className = "gym-n"; n.textContent = si + 1;
         const kg = document.createElement("input"); kg.type = "text"; kg.inputMode = "decimal"; kg.value = fmtKg(s.kg); kg.placeholder = "–";
@@ -142,7 +168,11 @@ const Gym = (() => {
         ex.sets.push({ reps: last.reps != null ? last.reps : "", kg: last.kg != null ? last.kg : "", done: false });
         persist(); draw();
       });
-      card.append(add);
+      const mode = document.createElement("button"); mode.type = "button"; mode.className = "ghost gym-addset";
+      mode.textContent = ex.bw ? "＋ mit Zusatzgewicht" : "ohne Gewicht";
+      mode.addEventListener("click", () => { ex.bw = !ex.bw; persist(); draw(); });
+      const foot = document.createElement("div"); foot.className = "gym-foot"; foot.append(add, mode);
+      card.append(foot);
       box.append(card);
     });
     const addEx = document.createElement("button"); addEx.type = "button"; addEx.className = "secondary"; addEx.textContent = "＋ Übung";
@@ -156,18 +186,65 @@ const Gym = (() => {
     $("gym-count").textContent = doneSets + (doneSets === 1 ? " Satz" : " Sätze");
   }
 
+  // Satz ohne Gewicht: Wiederholungen bzw. Haltezeit (mit ▶-Timer)
+  function bwRow(ex, ei, s, si) {
+    const row = document.createElement("div"); row.className = "gym-set bw" + (s.done ? " done" : "");
+    const n = document.createElement("span"); n.className = "gym-n"; n.textContent = si + 1;
+    const v = document.createElement("input"); v.type = "text"; v.inputMode = "numeric"; v.value = s.reps; v.placeholder = ex.timed ? "Sek." : "Wdh.";
+    v.setAttribute("aria-label", "Satz " + (si + 1) + ": " + (ex.timed ? "Sekunden" : "Wiederholungen"));
+    v.addEventListener("change", () => { const x = v.value.trim(); s.reps = x === "" ? "" : Number(x); persist(); });
+    const u = document.createElement("span"); u.className = "gym-u"; u.textContent = (ex.timed ? "Sek." : "Wdh.") + (ex.per_side ? " je Seite" : "");
+    const cells = [n, v, u];
+    if (ex.timed) {
+      const t = document.createElement("button"); t.type = "button"; t.className = "secondary gym-hold"; t.dataset.hold = ei + "-" + si;
+      const running = hold && hold.ei === ei && hold.si === si;
+      t.textContent = running ? Math.ceil((hold.end - Date.now()) / 1000) + " s" : "▶";
+      t.setAttribute("aria-label", running ? "Haltezeit stoppen" : "Haltezeit starten");
+      t.disabled = s.done;
+      t.addEventListener("click", () => {
+        v.dispatchEvent(new Event("change"));
+        if (hold && hold.ei === ei && hold.si === si) { hold = null; draw(); return; }
+        const sec = Number(s.reps) || 30;
+        hold = { ei, si, end: Date.now() + sec * 1000 };
+        restEnd = null; $("gym-rest").hidden = true;
+        draw();
+      });
+      cells.push(t);
+    } else cells.push(document.createElement("span"));
+    const ok = document.createElement("button"); ok.type = "button"; ok.className = "check";
+    ok.setAttribute("aria-pressed", s.done);
+    ok.setAttribute("aria-label", "Satz " + (si + 1) + (s.done ? " erledigt" : " abhaken"));
+    ok.addEventListener("click", () => {
+      v.dispatchEvent(new Event("change"));
+      if (hold && hold.ei === ei && hold.si === si) hold = null;
+      s.done = !s.done;
+      if (s.done) {
+        ex.sets.slice(si + 1).forEach((o) => { if (!o.done && (o.reps === "" || o.reps == null)) o.reps = s.reps; });
+        startRest();
+      }
+      persist(); draw();
+    });
+    cells.push(ok);
+    row.append(...cells);
+    return row;
+  }
+
   // ---------- Beenden ----------
   function summarize() {
     return st.exercises.map((e) => {
       const done = e.sets.filter((s) => s.done);
       if (!e.name || !done.length) return null;
       const num = (v) => (v === "" || v == null || isNaN(Number(v))) ? null : Number(v);
-      const log = done.map((s) => ({ reps: num(s.reps), kg: num(s.kg) }));
-      const reps = log.map((x) => x.reps).filter((x) => x != null);
+      const log = done.map((s) => e.timed ? { secs: num(s.reps) } : { reps: num(s.reps), kg: e.bw ? null : num(s.kg) });
+      const reps = log.map((x) => e.timed ? x.secs : x.reps).filter((x) => x != null);
       const kgs = log.map((x) => x.kg).filter((x) => x != null);
       const freq = {}; reps.forEach((r) => { freq[r] = (freq[r] || 0) + 1; });
       const common = reps.length ? Number(Object.keys(freq).sort((a, b) => freq[b] - freq[a] || b - a)[0]) : null;
-      return { name: e.name.slice(0, 60), sets: done.length, reps: common, kg: kgs.length ? Math.max(...kgs) : null, set_log: log };
+      const out = { name: e.name.slice(0, 60), sets: done.length, reps: e.timed ? null : common, kg: kgs.length ? Math.max(...kgs) : null, set_log: log };
+      if (e.timed) out.secs = common;
+      if (e.bw) out.bw = true;
+      if (e.per_side) out.per_side = true;
+      return out;
     }).filter(Boolean).slice(0, 40);
   }
 
@@ -212,7 +289,7 @@ const Gym = (() => {
     } else {
       ({ error } = await db.from("workouts").insert({
         user_id: me.id, day: todayIso(), sport: "strength", title: "Gym", status: "erledigt",
-        duration_min: dur, calories: kcal, feeling, exercises: ex.map(({ name, sets, reps, kg }) => ({ name, sets, reps, kg }))
+        duration_min: dur, calories: kcal, feeling, exercises: ex.map(({ name, sets, reps, kg, secs, bw, per_side }) => Object.assign({ name, sets, reps, kg }, secs ? { secs } : {}, bw ? { bw } : {}, per_side ? { per_side } : {}))
       }));
     }
     btn.disabled = false;
@@ -234,7 +311,7 @@ const Gym = (() => {
 
   function bind() {
     $("gym-min").addEventListener("click", hide);
-    $("gym-finish").addEventListener("click", finishAsk);
+    $("gym-finish").addEventListener("click", () => { hold = null; finishAsk(); });
     $("gym-fin-save").addEventListener("click", finishSave);
     $("gym-fin-back").addEventListener("click", () => { $("gym-fin").hidden = true; });
     $("gym-fin-discard").addEventListener("click", discard);

@@ -33,7 +33,9 @@ const Uebungen = (() => {
   }
   const refresh = () => history(true);
 
-  // Übungen aus dem Text einer Plan-Einheit lesen (für ältere Pläne ohne Feld "exercises")
+  // Übungen aus dem Text einer Plan-Einheit lesen (für Pläne ohne Feld "exercises").
+  // Erkennt Wiederholungen („2× 15 Wadenheben“), Haltezeiten („2× 30–45 s Einbeinstand“ → secs),
+  // „je Seite“ und hängt Erklärungen (Text nach „:“ oder nach Kommas) als „how“ an.
   function fromDetails(details) {
     if (!Array.isArray(details)) return [];
     let rounds = null;
@@ -42,29 +44,60 @@ const Uebungen = (() => {
       .replace(/\s+(je|pro)\s+(Seite|Bein|Arm)\b.*$/i, "")
       .replace(/\s+(oder|an der|an|am|im|in der|in)\s+.*$/i, "")
       .replace(/[.,;:]+$/, "").trim();
+    const side = (t) => /\b(je|pro)\s+(Seite|Bein|Arm)\b/i.test(t);
+    const SEC = "(?:Sek\\.?|s|Sekunden)";
+    const reSetsTime = new RegExp("^(\\d+)\\s*[×x]\\s*(\\d+)(?:\\s*[–-]\\s*(\\d+))?\\s*" + SEC + "\\s+(.+)$", "i");
+    const reSetsReps = /^(\d+)\s*[×x]\s*(\d+)(?:\s*[–-]\s*\d+)?\s+(.+)$/;
+    const reReps = /^(\d+)\s*[×x]\s+(.+)$/;
+    const reTime = new RegExp("^(?:je\\s+)?(\\d+)(?:\\s*[–-]\\s*(\\d+))?\\s*" + SEC + "\\s+(.+)$", "i");
+    const parse = (part) => {
+      let m;
+      if ((m = part.match(reSetsTime))) return { name: m[4], sets: +m[1], reps: null, secs: +m[2] };
+      if ((m = part.match(reSetsReps))) return { name: m[3], sets: +m[1], reps: +m[2] };
+      if ((m = part.match(reReps))) return { name: m[2], sets: rounds || 3, reps: +m[1] };
+      if ((m = part.match(reTime))) return { name: m[3], sets: rounds || 1, reps: null, secs: +m[1] };
+      if (rounds && (m = part.match(/^(\d+)\s+([A-ZÄÖÜ].+)$/)) && !/^Runde/i.test(m[2])) return { name: m[2], sets: rounds, reps: +m[1] };
+      return null;
+    };
+    const valid = (n) => n && n.length >= 3 && n.length <= 40 && /^[A-ZÄÖÜ0-9]/.test(n) && !/^(pause|runde|min)/i.test(n);
     details.forEach((line) => {
-      const r = String(line).match(/(\d+)\s*Runden?/i);
+      line = String(line);
+      const r = line.match(/(\d+)\s*Runden?/i);
       if (r) rounds = Number(r[1]);
-      const body = line.includes(":") ? line.slice(line.indexOf(":") + 1) : line;
+      // „2× 10 Short Foot je Seite: Fußgewölbe aufrichten …“ → Übung vor dem Doppelpunkt, Erklärung dahinter
+      let ci = -1, depth = 0;                 // erster Doppelpunkt außerhalb von Klammern
+      for (let i = 0; i < line.length; i++) { const ch = line[i]; if (ch === "(") depth++; else if (ch === ")") depth = Math.max(0, depth - 1); else if (ch === ":" && !depth) { ci = i; break; } }
+      if (ci > 0) {
+        const pre = parse(line.slice(0, ci).trim());
+        if (pre && valid(clean(pre.name))) {
+          out.push(Object.assign(pre, { name: clean(pre.name), per_side: side(line.slice(0, ci)), how: line.slice(ci + 1).trim() }));
+          return;
+        }
+      }
+      const body = ci > 0 ? line.slice(ci + 1) : line;
+      let last = null;
       body.split(/,\s*|\s+\+\s+/).forEach((part) => {
         part = part.trim();
-        let m;
-        if ((m = part.match(/^(\d+)\s*[×x]\s*(\d+)\s*(Sek\.?|s)?\s+(.+)$/i))) out.push({ name: clean(m[4]), sets: +m[1], reps: m[3] ? null : +m[2] });
-        else if ((m = part.match(/^(\d+)\s*[×x]\s+(.+)$/))) out.push({ name: clean(m[2]), sets: rounds || 3, reps: +m[1] });
-        else if ((m = part.match(/^(?:je\s+)?\d+(?:[–-]\d+)?\s*(?:Sek\.?|s)\s+(.+)$/i))) out.push({ name: clean(m[1]), sets: rounds || 1, reps: null });
-        else if (rounds && (m = part.match(/^(\d+)\s+([A-ZÄÖÜ].+)$/)) && !/^Runde/i.test(m[2])) out.push({ name: clean(m[2]), sets: rounds, reps: +m[1] });
+        const e = parse(part);
+        if (e && valid(clean(e.name))) { last = Object.assign(e, { name: clean(e.name), per_side: side(part) }); out.push(last); }
+        else if (last && part) last.how = (last.how ? last.how + ", " : "") + part;   // z. B. „Knie leicht gebeugt“
       });
     });
     const seen = new Set();
-    return out.filter((e) => {
-      const k = keyOf(e.name);
-      if (!e.name || e.name.length > 40 || /^(pause|runde|min)/i.test(e.name) || seen.has(k)) return false;
-      seen.add(k); return true;
-    }).slice(0, 15);
+    return out.filter((e) => { const k = keyOf(e.name); if (seen.has(k)) return false; seen.add(k); return true; })
+      .map((e) => { if (e.secs) e.bw = true; if (e.how) e.how = e.how.replace(/\s+/g, " ").slice(0, 200); return e; })
+      .slice(0, 15);
   }
 
   // Übungen einer Plan-Einheit: strukturiert oder aus dem Text
-  const forSession = (s) => s && Array.isArray(s.exercises) && s.exercises.length ? s.exercises : fromDetails(s && s.details);
+  // Ohne Geräte (Matte, barfuß, zu Hause): alle Übungen mit Körpergewicht
+  const forSession = (s) => {
+    if (s && Array.isArray(s.exercises) && s.exercises.length) return s.exercises;
+    const list = fromDetails(s && s.details);
+    const txt = (s && Array.isArray(s.details) ? s.details.join(" ") : "") + " " + ((s && s.title) || "");
+    if (/ohne Ger(ä|ae)te|Körpergewicht|zu Hause|barfuß|Matte/i.test(txt)) list.forEach((e) => { e.bw = true; });
+    return list;
+  };
 
   // Namensfeld: hat die Übung schon einen Namen → Textfeld; sonst Auswahl der eigenen Übungen + „Neue Übung“
   function nameField(current, onPick, onType, cls) {
@@ -169,11 +202,21 @@ const Uebungen = (() => {
     };
   }
 
-  // Kurztext „Kniebeuge 3×10 60 kg“
-  function line(e) {
-    const sr = e.sets && e.reps ? e.sets + "×" + e.reps : (e.reps ? e.reps + " Wdh." : (e.sets ? e.sets + " Sätze" : ""));
-    return [e.name, sr, e.kg != null ? fmtKg(e.kg) + " kg" : null].filter(Boolean).join(" ");
+  // Sätze/Wiederholungen bzw. Haltezeit: „3 × 12“, „2 × 40 s“, „je Seite“
+  function setsText(e, sep) {
+    sep = sep || "×";
+    const per = e.per_side ? " je Seite" : "";
+    if (e.secs) return (e.sets ? e.sets + sep + e.secs + " s" : e.secs + " s") + per;
+    if (e.sets && e.reps) return e.sets + sep + e.reps + per;
+    if (e.reps) return e.reps + " Wdh." + per;
+    if (e.sets) return e.sets + (e.sets === 1 ? " Satz" : " Sätze") + per;
+    return per.trim();
   }
 
-  return { mount, line, history, refresh, keyOf, nameField, forSession, fromDetails };
+  // Kurztext „Kniebeuge 3×10 60 kg“
+  function line(e) {
+    return [e.name, setsText(e), e.kg != null ? fmtKg(e.kg) + " kg" : null].filter(Boolean).join(" ");
+  }
+
+  return { mount, line, setsText, history, refresh, keyOf, nameField, forSession, fromDetails };
 })();
